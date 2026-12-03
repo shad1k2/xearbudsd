@@ -2,9 +2,17 @@
 
 # Capture 2026-12-03 — Xiaomi Buds 3, LE advertisement + scan response
 
-Source: nRF Connect for Mobile (RU locale), SCANER tab, no filter, device BONDED, RSSI −44 дБм,
-reported interval 100 мс. RAW string supplied by the device owner. Redacted: nothing sensitive beyond a
+Source: nRF Connect for Mobile (RU locale), SCANER tab, no filter, device BONDED, RSSI −44 dBm,
+reported interval 100 ms. RAW string supplied by the device owner. Redacted: nothing sensitive beyond a
 single BD_ADDR, which is the owner's own hardware.
+
+> **Superseded in part.** Follow-up capture
+> [2026-12-03-identity-transport.md](2026-12-03-identity-transport.md) resolves open questions 1, 2 and 4
+> below and corrects two claims made here: the `0x1727` block is *not* a company ID at all (it is Xiaomi's
+> `vid = 10007 = 0x2717` written big-endian, next to `pid = 20523 = 0x502B`), and the "beacons
+> continuously while bonded" reading of the 100 ms figure is unsupported — the snoop window shows zero
+> `0x038F` reports because the system's own scan for this device is a `FIRST_MATCH|LOST` offload tracker.
+> Where this document says "hypothesis", that one says "established".
 
 ## Raw
 
