@@ -4,7 +4,7 @@
 local.properties
 .idea/
 build/
-captures/
+/captures/
 .externalNativeBuild/
 .cxx/
 *.apk
@@ -12,7 +12,8 @@ captures/
 *.jks
 *.keystore
 
-# Reverse-engineering artifacts: findings are committed, raw dumps are not
+# Reverse-engineering artifacts: findings are committed, raw dumps are not.
+# docs/captures/*.md hold the parsed findings — keep those. Raw pcaps/logs stay out.
 *.bin
 *.pcap
 *.pcapng
@@ -22,7 +23,7 @@ decompiled/
 jadx-out/
 apk/
 *.apk.dbg
-caps/raw/
+docs/captures/raw/
 
 # Secrets, tokens, personal identifiers
 .env
