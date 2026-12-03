@@ -10,6 +10,15 @@ App: `com.mi.earphone` v1.39.0i (versionCode 139000), installed for the buds' ow
 This document closes open questions 1, 2 and 4 from
 [2026-12-03-xiaomi-buds3-adv.md](2026-12-03-xiaomi-buds3-adv.md) and corrects one claim made there.
 
+> **Superseded in part.** The next capture,
+> [2026-12-03-rcsp-framing.md](2026-12-03-rcsp-framing.md), recovers the wire format by static analysis of
+> the same app and overturns three things written here: (a) `0xFD2D` **is** Xiaomi's — it is
+> `UUID_SPP_MIUI`, assembled at runtime from `SERVICE_UUID = 64813`, so a literal-string grep could not
+> find it and I wrongly handed it to nRF Connect; (b) control is not "RFCOMM, not GATT" — both transports
+> exist and carry one framer (`AF00`/`AF05`/`AF06` on the GATT side); (c) `func_id` is not an unresolved
+> cloud-only identifier, it maps onto `CommonConfig` types on the settings plane. §1 (the `(vid, pid)`
+> identity), §2 (the ownership beacon) and §5 (the 26-model index) stand unchanged.
+
 ---
 
 ## 1. The model identifier is a `(vid, pid)` pair, and it lives in the scan response
@@ -98,13 +107,21 @@ ownership reading is wrong.
 * Socket events in the same dump: RFCOMM `STATE_CONNECTED` on **SCN 30, MTU 990** for
   `0000fd2d-0000-1000-8000-00805f9b34fb`; also attempts on `00001101-0000-1000-8000-008584d01810` and the
   standard `00001101-0000-1000-8000-00805f9b34fb`.
-* **Caution, established:** `0xFD2D` is *not* Xiaomi's channel. It does not appear anywhere in the app's
-  DEX, and the device's interacting-packages list contains `no.nordicsemi.android.mcp` (nRF Connect) —
-  that socket was the user's own experiment. What the app *does* contain literally is
+* **Caution, established — RETRACTED below.** `0xFD2D` is *not* Xiaomi's channel. It does not appear
+  anywhere in the app's DEX, and the device's interacting-packages list contains `no.nordicsemi.android.mcp`
+  (nRF Connect) — that socket was the user's own experiment. What the app *does* contain literally is
   `00001101-0000-1000-8000-00805f9b34fb`, `00001101-0000-1000-8000-008584d01810`,
   `00000000-0000-1000-8000-00805F9B34FB` and the log format `===>createRfcommSocket uuid:`, so the app
   opens RFCOMM by UUID and the **`…008584d01810` SPP variant is the prime candidate for Xiaomi's control
   channel** (it is non-standard, and it is in the app).
+  > **Wrong. Kept here because the mistake is instructive.** `0xFD2D` *is* Xiaomi's, and it is the *first*
+  > UUID the app dials: `BluetoothConstant.SERVICE_UUID = 64813 = 0xFD2D` with
+  > `UUID_SPP_MIUI = "0000" + intToHexString(SERVICE_UUID) + "-0000-1000-8000-00805f9b34fb"`. Because the
+  > constant is composed at runtime from an integer, a literal string grep over the DEX cannot possibly
+  > find it — absence from that grep was never evidence. The dumpsys socket (SCN 30, MTU 990) was
+  > supporting evidence all along and I read it backwards. Lesson for the whole effort: **search for the
+  > numbers and for the builder functions, not only for formatted literals.** Full correction, including
+  > the real dial order, in [rcsp-framing §6](2026-12-03-rcsp-framing.md).
 * `extraInfo.conn_channel = 1`, `conn_type = 2` — enum values, mapping unknown.
 
 ## 4. Capability set for `k75g` (Xiaomi Buds 3)
@@ -222,14 +239,21 @@ presence and a software scan for the payload, exactly the LibreBuds `beacon/` sp
 
 ## 7. What is still unknown
 
+> **Answered since.** Items 1, 2 and 5 below are resolved by
+> [2026-12-03-rcsp-framing.md](2026-12-03-rcsp-framing.md), written the same day by decompiling the app
+> instead of capturing it: the framing is RCSP (`FE DC B8 | flags | opCode | paramLen BE | payload | 11`),
+> the dial order is `0xFD2D` → `…008584d01810` → plain SPP, and `func_id` maps to `CommonConfig` types on
+> the `0xF2`–`0xF4` settings plane. Items 3 and 4 remain open — they need radio observation, not code.
+
 Ranked by how much of the design each one gates:
 
-1. **The RFCOMM command framing** — the only real blocker left. Needs a full-mode snoop or an external
-   sniffer while the official app drives ANC/battery/gestures.
-2. **Which UUID the app actually dials.** `…008584d01810` is the candidate; confirm from a full snoop
-   (the `createRfcommSocket uuid:` call will be visible as an SDP/RFCOMM connection frame).
+1. ~~**The RFCOMM command framing** — the only real blocker left.~~ Resolved without a snoop, by static
+   analysis of `com.xiaomi.aivsbluetoothsdk.protocol.rcsp.*`.
+2. ~~**Which UUID the app actually dials.**~~ Resolved: three, in a fixed order, and `0xFD2D` is first —
+   see the retraction in §3.
 3. **State-dependence of the `0x038F` payload** (pairing mode vs owned-by-host), per §2's prediction.
 4. **Advertising cadence and connectability per state**, per §6.
-5. **`func_id` → wire opcode mapping.** Static reading of the app's command-conversion classes is the
-   next cheapest step; it is analysis of a third-party binary, so findings must stay in tables, never as
+5. ~~**`func_id` → wire opcode mapping.**~~ Resolved, and the premise was wrong: `func_id` is not an opcode
+   at all. Kept as a method note: static reading of the app's command-conversion classes was indeed the
+   cheapest step, and it beat a sniffer we could not have run cleanly. Findings stayed in tables, never as
    copied code.

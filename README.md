@@ -30,11 +30,22 @@ the popup locally.
 
 Being blunt about the state of the art, because it defines the work:
 
-* **No public reverse of the MIUI quick-connect payload exists.** Nobody has published the byte layout of
-  the `0x038F` manufacturer data that makes HyperOS show the card. The open-source modules that touch this
-  area (`MiConnectFilter`) work *above* the radio — they filter already-formed Activities and notifications —
-  so they reveal hooks and process names, not the wire format.
-* **The trigger and the model identity are known; the control framing is not.** BLE company ID `0x038F` =
+* **No public reverse of this protocol existed; now there is one — ours.** Nobody had published the byte
+  layout of the `0x038F` manufacturer data that makes HyperOS show the card, and the open-source modules
+  that touch this area (`MiConnectFilter`) work *above* the radio — they filter already-formed Activities
+  and notifications — so they reveal hooks and process names, not the wire format. As of 2026-12-03 the
+  wire format is recovered from static analysis of the official app and documented in
+  [docs/captures/2026-12-03-rcsp-framing.md](docs/captures/2026-12-03-rcsp-framing.md).
+* **The control protocol is recovered end to end.** It is called **RCSP**
+  (`com.xiaomi.aivsbluetoothsdk.protocol.rcsp`, 152 classes) and its framing is
+  `FE DC B8 | flags | opCode | paramLen(BE16) | payload | 11` — no CRC, resynchronisation by scanning for
+  the magic, one 4096-byte carry buffer, and the same framer on RFCOMM and GATT. Battery is a two-byte
+  round trip (`0x02 GET_TARGET_INFO`, mask `-1`, attribute 7); the device pushes ANC/wear/battery changes
+  unprompted on `0x0E REPORT_DEVICE_STATUS`; settings ride `0xF2`–`0xF4` as `CommonConfig` TLVs, where ANC
+  is config type 11 and gestures 83. Crucially, `convert2Vendor2717Command` knows only four product IDs and
+  returns null for ours — **Xiaomi Buds 3 speaks plain native RCSP**, no vendor translator. Tables, opcode
+  map and 33 config IDs: [docs/captures/2026-12-03-rcsp-framing.md](docs/captures/2026-12-03-rcsp-framing.md).
+* **The trigger and the model identity are known.** BLE company ID `0x038F` =
   *Xiaomi Inc.* (verified against the SIG Assigned Numbers). That is the reliable discriminator for
   "this advertisement came from a Xiaomi audio device".
   **Update 2026-12-03 — the model payload is decoded.** The model identity is a `(vid, pid)` pair carried
@@ -44,17 +55,26 @@ Being blunt about the state of the art, because it defines the work:
   Filter. A 26-model `(vid, pid)` index with per-model capability sets is extracted from the official app's
   own database — model recognition needs no name table and no cloud call. Details:
   [docs/captures/2026-12-03-identity-transport.md](docs/captures/2026-12-03-identity-transport.md).
-* **The battery plumbing is known.** HyperOS writes earbud battery straight into the Bluetooth stack via
-  `AdapterService.storeDeviceBattery(mac, "<left,right,case>")`, each value two hex bytes; the single-value
-  rendering follows `getLeAudioBatteryLevel` (min of L/R, round up to tens). Useful even though we render our
-  own UI, because the same field feeds system Settings.
-* **The official companion app is the Rosetta stone.** [`com.mi.earphone`](https://play.google.com/store/apps/details?id=com.mi.earphone)
-  ("Xiaomi Earbuds") runs on ordinary Android phones and implements the private protocol end to end.
-  Capturing *its* traffic gives us the protocol without touching MIUI system apps at all. This is the
-  shortest path and it is the one `xearbudsd` takes. **Transport settled 2026-12-03:** the buds are
-  `[ DUAL ]` with an ACL BR/EDR link and no LE link while audio streams, so control runs over
-  **RFCOMM**, not GATT — the app dials it by UUID and its DEX contains
-  `00001101-0000-1000-8000-008584d01810` alongside the standard SPP UUID.
+* **The battery plumbing is known on both sides.** On the wire, levels arrive one byte per unit
+  (`GetTargetInfo` attribute 2 = count, attribute 7 = levels, plus the `0x0E` push). HyperOS then writes
+  them straight into the Bluetooth stack via `AdapterService.storeDeviceBattery(mac, "<left,right,case>")`,
+  each value two hex bytes; the single-value rendering follows `getLeAudioBatteryLevel` (min of L/R, round
+  up to tens). Both halves matter: we render our own UI, and the same field feeds system Settings.
+* **The official companion app is the Rosetta stone, and it has already paid out.**
+  [`com.mi.earphone`](https://play.google.com/store/apps/details?id=com.mi.earphone) ("Xiaomi Earbuds")
+  runs on ordinary Android phones and implements the private protocol end to end. Reading *its* code gave
+  us the protocol without touching MIUI system apps at all — and without a single captured packet.
+  **Transport: both, deliberately.** The buds are `[ DUAL ]` and stream audio over BR/EDR, so control
+  prefers RFCOMM, dialled in a fixed order: `0000FD2D-…-00805f9b34fb` (`UUID_SPP_MIUI`, built at runtime
+  from `SERVICE_UUID = 64813`, which is why an earlier capture misattributed it to nRF Connect), then
+  `00001101-…-008584d01810` (`UUID_SPP_XIAOAI`), then plain SPP. GATT is a co-equal second transport, not
+  a guess: service `0000AF00`, write `AF05`, notify `AF06` (Anbei variants `AF07`/`AF08`). One framer serves both.
+* **`targetApp` dissolves the host-side route entirely.** RCSP packets carry the sender's role in bits 0–2:
+  `0` XiaoAI, `1` `com.xiaomi.bluetooth` (the MIUI card), `2` wearable, `3` `com.milink.service`,
+  `4` `com.mi.earphone`, `5` finddevice, `7` all. The HyperOS popup and the official app are **peers on one
+  protocol**, separated by three bits. `xearbudsd` takes role 4 and is a well-formed participant without
+  injecting into anything — which is why the FiilPods-style "forge markers, feed HyperOS UI" approach was
+  never needed here, let alone blocked.
 * **Model + firmware database is already collected.** [MiBudsM8](https://github.com/BurgerZ/MiBudsM8)
   holds firmware blobs and model identifiers (`k71g`, `l71c`, `n75c`, `o71c`, `p76c`, `q74ucn`, …) for the
   whole Redmi/Xiaomi/POCO buds line, plus the OTA container format. We use it as a reference for model IDs
@@ -81,13 +101,13 @@ Full findings, sources and dead ends: **[docs/RESEARCH.md](docs/RESEARCH.md)**.
                       │                26 models, offline, no cloud  │
                       │      │                                       │
                       │      ▼                                       │
-                      │  link         RFCOMM dialled by UUID:        │
-                      │                …008584d01810 first candidate,│
-                      │                BLE GATT fallback,            │
+                      │  link         RCSP over SPP, dial order:     │
+                      │                FD2D → …008584d01810 → SPP,   │
+                      │                GATT AF00/AF05/AF06 co-equal, │
                       │                silence-probe + auto-demote   │
                       │      │                                       │
                       │      ▼                                       │
-                      │  codec        frame ⇄ semantic events        │
+                      │  codec        RCSP frame ⇄ semantic events   │
                       │      │            (battery L/R/case, ANC,    │
                       │      │             wear, eq, latency, …)     │
                       │      ▼                                       │
@@ -119,7 +139,8 @@ up front, expensive to rediscover:
 
 1. **`createRfcommSocketToServiceRecord()` success means nothing.** It only allocates an object — no SDP, no
    link. Call `connect()`, then run a ~3.5 s silence probe with a real command, and demote to BLE GATT if
-   nothing comes back. Try candidate UUIDs in order.
+   nothing comes back. Try candidate UUIDs in order — and for RCSP the order is not a guess, it is
+   `0xFD2D` → `00001101-…-008584d01810` → plain SPP, taken from the app's own connect thread.
 2. **Connection-state callbacks fire only on transitions.** If the daemon starts *after* the buds are already
    connected, `handleConnectionStateChanged` never arrives. Re-enumerate connected devices actively at
    0 / 1.5 / 5 s after start, with 2–3 reflection fallbacks (e.g. `A2dpService.sA2dpService` is gone on
@@ -144,22 +165,39 @@ up front, expensive to rediscover:
    daemon that crashes the BT stack is worse than no daemon.
 8. **Rate limits are real.** Fast Pair providers lock out after 10 failed key-based pairing attempts for
    5 minutes. Assume the private protocol has similar counters and never brute-force on a timer.
+9. **RCSP has no checksum, so validate lengths, not integrity.** A frame is `FE DC B8 … 11` with a
+   big-endian `paramLen` and nothing else protecting it. Check the magic, the declared length and the
+   terminator; on a bad terminator advance **one byte** and rescan — that is what the official app does,
+   and it is what makes a false magic inside a payload survivable. Keep a carry buffer across reads: one
+   RFCOMM read can hold several frames, and one frame can straddle two reads.
+10. **Skip unknown TLV types; never stop on them.** Both `GetTargetInfo` and `ReportDeviceStatus` walkers in
+   the official app abort the whole parse on an unrecognised type, which is a bug we must not inherit: a
+   firmware that adds one attribute would silently break battery reporting. Walk the record using its
+   length byte and drop what we do not understand.
 
 ## Roadmap
 
 | step | deliverable | effort |
 |---|---|---|
-| 0 | Repo skeleton: daemon service, scan for `0x038F`, device registry, logs | 1–2 d |
-| 1 | Capture `com.mi.earphone` traffic — **needs full-mode snoop**: this ROM's btsnooz caps ACL payloads at 7 bytes, so flip `persist.bluetooth.btsnoopdefaultmode` or sniff externally | 2–4 d |
-| 2 | Frame decoder for battery L/R/case + model ID — **model half done**: `(vid, pid)` from the scan response resolves 26 models offline, no cloud call | 3–5 d |
+| 0 | Repo skeleton: daemon service, scan for `0x038F`, registry keyed on `(vid, pid)`, logs | 1–2 d |
+| 1 | **Smoke test, one frame.** Send `0x02 GET_TARGET_INFO` with mask `-1` over SPP `0xFD2D`, dump the raw TLVs. 12 bytes out. It proves the framing, resolves the auth question (§5 of the RCSP capture), and yields firmware version + `(vid, pid)` + battery count in one shot | 1 d |
+| 2 | Codec: the framer/deframer (carry buffer, one-byte resync, no CRC) + `GetTargetInfo`/`ReportDeviceStatus` TLV walkers that **skip** unknown types → L/R/case battery, then the `0x0E` push stream | 2–3 d |
 | 3 | T0 popup: case-open card / island, notification, widget, QS tile | 3–5 d |
-| 4 | Control surface: ANC modes, wear detection, gestures, EQ, latency — per `earType` capability matrix | 1–2 w |
-| 5 | Link robustness: SPP⇄GATT demotion, multipoint, reconnect, Doze/vendor-optimisation survival | 1 w |
-| 6 | T1 injector: `storeDeviceBattery` into system Settings, silent bond, optional HyperOS card takeover | 1 w |
-| 7 | Beyond Buds 3: Redmi Buds / POCO / Xiaomi Buds 3 Pro / 3T Pro families | ongoing |
+| 4 | Settings plane: `0xF3`/`0xF2` `CommonConfig` — ANC type 11, gestures type 83, wear detection, EQ 55 — gated by the per-model `func_list` from the cloud table | 1–2 w |
+| 5 | Link robustness: the three-UUID dial order, GATT `AF00`/`AF05`/`AF06` as co-equal transport, multipoint, reconnect, Doze/vendor-optimisation survival | 1 w |
+| 6 | T1 injector (optional polish): `storeDeviceBattery` into system Settings, silent bond, suppress the stock dialog | 1 w |
+| 7 | Beyond Buds 3: models that *do* need a vendor translator (`0x05D6` JieLi, `0x5A2D` ZiMi, and the four `0x2717` products `convert2Vendor2717Command` knows) | ongoing |
 
-Steps 0–3 already produce a noticeably better experience than stock. Of everything after that, only the
-RFCOMM command framing (step 1 → step 2's remaining half) is genuinely unknown; the rest is engineering.
+**Traffic capture is demoted.** It was step 1 and the project's only real blocker; the RCSP reverse took
+that role. It survives as a *fallback* for the six items listed in §7 of the RCSP capture — mainly the
+`xmOpCode` sub-table under `0x01` and the ANC state/level split — and the snoop caveat below still applies
+if we ever do it: this ROM's btsnooz caps ACL payloads at 7 bytes, so flip
+`persist.bluetooth.btsnoopdefaultmode` or sniff externally.
+
+Steps 0–4 are now engineering, not research. What remains genuinely unknown is narrow: the `xmOpCode`
+sub-table under `0x01 CMD_DATA`, whether Buds 3 demands the auth handshake, the ANC state/level split
+inside config type 11, and the advertising cadence per link state. Everything else in this roadmap is
+buildable from the tables in `docs/captures/`.
 
 ## Repository layout
 
@@ -170,7 +208,8 @@ xearbudsd/
 │   ├── RESEARCH.md      ← reverse-engineering dossier: MIUI quick connect, Fast Pair spec, sources, plan
 │   └── captures/        ← dated, byte-level findings from real devices (the evidence base)
 │       ├── 2026-12-03-xiaomi-buds3-adv.md      ← advertisement + scan response, parsed AD structures
-│       └── 2026-12-03-identity-transport.md    ← (vid, pid) identity, ownership beacon, RFCOMM, 26-model index
+│       ├── 2026-12-03-identity-transport.md    ← (vid, pid) identity, ownership beacon, RFCOMM, 26-model index
+│       └── 2026-12-03-rcsp-framing.md          ← THE PROTOCOL: frame layout, opcodes, TLVs, config IDs
 └── (daemon sources land here as the project grows)
 ```
 
