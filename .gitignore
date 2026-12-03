@@ -1,0 +1,38 @@
+# Android / Gradle
+*.iml
+.gradle/
+local.properties
+.idea/
+build/
+captures/
+.externalNativeBuild/
+.cxx/
+*.apk
+*.aab
+*.jks
+*.keystore
+
+# Reverse-engineering artifacts: findings are committed, raw dumps are not
+*.bin
+*.pcap
+*.pcapng
+btsnoop_hci.log*
+*.har
+decompiled/
+jadx-out/
+apk/
+*.apk.dbg
+caps/raw/
+
+# Secrets, tokens, personal identifiers
+.env
+*.env
+*_session
+*.session
+ghtoken
+
+# OS / editor
+.DS_Store
+Thumbs.db
+*.swp
+*~
