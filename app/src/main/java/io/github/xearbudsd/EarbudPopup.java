@@ -32,12 +32,13 @@ final class EarbudPopup {
         LinearLayout card = new LinearLayout(context);
         card.setOrientation(LinearLayout.VERTICAL);
         card.setGravity(Gravity.CENTER_HORIZONTAL);
-        card.setPadding(dp(24), dp(16), dp(24), dp(16));
+        card.setPadding(dp(24), dp(24), dp(24), dp(24));
         boolean dark = (context.getResources().getConfiguration().uiMode & android.content.res.Configuration.UI_MODE_NIGHT_MASK)
                 == android.content.res.Configuration.UI_MODE_NIGHT_YES;
         GradientDrawable background = new GradientDrawable();
         background.setColor(context.getColor(dark ? android.R.color.system_neutral1_900 : android.R.color.system_neutral1_50));
-        background.setCornerRadius(dp(24));
+        float radius = dp(28);
+        background.setCornerRadii(new float[]{radius, radius, radius, radius, 0, 0, 0, 0});
         card.setBackground(background);
         int accent = context.getColor(dark ? android.R.color.system_accent1_200 : android.R.color.system_accent1_700);
         android.view.View artwork = new android.view.View(context) {
@@ -57,26 +58,42 @@ final class EarbudPopup {
                 }
             }
         };
-        card.addView(artwork, dp(88), dp(88));
+        artwork.setImportantForAccessibility(android.view.View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        card.addView(artwork, dp(112), dp(112));
         TextView title = label(model, 22, context.getColor(dark ? android.R.color.system_neutral1_50 : android.R.color.system_neutral1_900));
         title.setPadding(0, dp(12), 0, dp(4));
         title.setGravity(Gravity.CENTER);
         card.addView(title);
         card.addView(label("Paired earbuds nearby", 15, context.getColor(dark ? android.R.color.system_neutral2_200 : android.R.color.system_neutral2_700)));
-        card.setOnClickListener(v -> dismiss());
-        int width = Math.min(dp(420), windows.getCurrentWindowMetrics().getBounds().width() - dp(32));
+        android.widget.Button done = new android.widget.Button(context);
+        done.setText("Done");
+        done.setAllCaps(false);
+        done.setMinHeight(dp(48));
+        done.setTextColor(context.getColor(dark ? android.R.color.system_accent1_900 : android.R.color.system_accent1_0));
+        GradientDrawable pill = new GradientDrawable();
+        pill.setColor(accent);
+        pill.setCornerRadius(dp(48));
+        done.setBackground(new android.graphics.drawable.RippleDrawable(
+                android.content.res.ColorStateList.valueOf(dark ? 0x24000000 : 0x24ffffff), pill, null));
+        done.setOnClickListener(v -> dismiss());
+        LinearLayout.LayoutParams action = new LinearLayout.LayoutParams(-1, -2);
+        action.topMargin = dp(24);
+        card.addView(done, action);
+        int width = Math.min(dp(640), windows.getCurrentWindowMetrics().getBounds().width());
         WindowManager.LayoutParams params = new WindowManager.LayoutParams(width, -2,
                 WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
                 WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE, PixelFormat.TRANSLUCENT);
         params.gravity = Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL;
-        params.y = dp(48);
         try {
             windows.addView(card, params);
         } catch (WindowManager.BadTokenException | SecurityException unavailable) {
             return false;
         }
         visible = card;
-        handler.postDelayed(timeout, 5000);
+        android.view.accessibility.AccessibilityManager accessibility = context.getSystemService(android.view.accessibility.AccessibilityManager.class);
+        handler.postDelayed(timeout, accessibility.getRecommendedTimeoutMillis(10000,
+                android.view.accessibility.AccessibilityManager.FLAG_CONTENT_TEXT
+                        | android.view.accessibility.AccessibilityManager.FLAG_CONTENT_CONTROLS));
         return true;
     }
 
