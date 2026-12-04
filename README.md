@@ -1,5 +1,7 @@
 Co-created with Qwen 3.8
 
+Co-created with GPT-6.2 Astra
+
 # xearbudsd — Xiaomi Earbuds Daemon
 
 Fast-Pair-style popups, battery and control for **Xiaomi / Redmi / POCO earbuds on non-Xiaomi Android
