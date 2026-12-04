@@ -17,7 +17,7 @@ public class Home extends Activity {
         LinearLayout layout = new LinearLayout(this);
         layout.setOrientation(LinearLayout.VERTICAL);
         status = new TextView(this);
-        status.setText("Show a notification when your bonded Xiaomi buds advertise nearby.");
+        status.setText("Show a popup when Xiaomi earbuds advertise nearby, even before pairing.");
         layout.addView(status);
         Button start = new Button(this), stop = new Button(this);
         start.setText("Start listening");
@@ -33,7 +33,7 @@ public class Home extends Activity {
         previewButton.setText("Preview popup");
         previewButton.setOnClickListener(v -> {
             if (preview == null) preview = new EarbudPopup(this);
-            if (!preview.show("Xiaomi Buds 3")) status.setText("Allow display over other apps to preview the popup.");
+            if (!preview.show("Xiaomi Buds 3", false, null)) status.setText("Allow display over other apps to preview the popup.");
         });
         layout.addView(previewButton);
         setContentView(layout);

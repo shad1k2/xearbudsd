@@ -26,7 +26,7 @@ final class EarbudPopup {
         windows = this.context.getSystemService(WindowManager.class);
     }
 
-    boolean show(String model) {
+    boolean show(String model, boolean bonded, Runnable pair) {
         if (!Settings.canDrawOverlays(context) || context.getSystemService(KeyguardManager.class).isKeyguardLocked()) return false;
         dismiss();
         LinearLayout card = new LinearLayout(context);
@@ -80,9 +80,10 @@ final class EarbudPopup {
         title.setPadding(0, dp(12), 0, dp(4));
         title.setGravity(Gravity.CENTER);
         card.addView(title);
-        card.addView(label("Paired earbuds nearby", 15, context.getColor(dark ? android.R.color.system_neutral2_200 : android.R.color.system_neutral2_700)));
+        card.addView(label(bonded ? "Paired earbuds nearby" : "Earbuds detected nearby", 15,
+                context.getColor(dark ? android.R.color.system_neutral2_200 : android.R.color.system_neutral2_700)));
         android.widget.Button done = new android.widget.Button(context);
-        done.setText("Done");
+        done.setText(pair == null ? "Done" : "Pair");
         done.setAllCaps(false);
         done.setMinHeight(dp(48));
         done.setTextColor(context.getColor(dark ? android.R.color.system_accent1_900 : android.R.color.system_accent1_0));
@@ -91,7 +92,10 @@ final class EarbudPopup {
         pill.setCornerRadius(dp(48));
         done.setBackground(new android.graphics.drawable.RippleDrawable(
                 android.content.res.ColorStateList.valueOf(dark ? 0x24000000 : 0x24ffffff), pill, null));
-        done.setOnClickListener(v -> dismiss());
+        done.setOnClickListener(v -> {
+            dismiss();
+            if (pair != null) pair.run();
+        });
         LinearLayout.LayoutParams action = new LinearLayout.LayoutParams(-1, -2);
         action.topMargin = dp(24);
         card.addView(done, action);
