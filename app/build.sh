@@ -12,7 +12,13 @@ find src/main/java ../tools/rcsp-ref/src -name '*.java' ! -name SelfTest.java > 
 javac -source 8 -target 8 -bootclasspath "$platform:$bt/core-lambda-stubs.jar" -d "$out/classes" @"$out/sources"
 jar cf "$out/classes.jar" -C "$out/classes" .
 "$bt/d8" --lib "$platform" --min-api 31 --output "$out" "$out/classes.jar"
-"$bt/aapt2" link -I "$platform" --manifest src/main/AndroidManifest.xml --version-code 1 --version-name 0.1 -o "$out/app.apk"
+set --
+if [ -n "${BUDS3_ART:-}" ]; then
+    mkdir "$out/assets"
+    cp "$BUDS3_ART" "$out/assets/buds3.png"
+    set -- -A "$out/assets"
+fi
+"$bt/aapt2" link -I "$platform" --manifest src/main/AndroidManifest.xml --version-code 1 --version-name 0.1 "$@" -o "$out/app.apk"
 (cd "$out" && zip -q app.apk classes.dex)
 "$bt/zipalign" -f 4 "$out/app.apk" "$out/aligned.apk"
 key=build/debug.keystore

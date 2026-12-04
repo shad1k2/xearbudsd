@@ -59,7 +59,23 @@ final class EarbudPopup {
             }
         };
         artwork.setImportantForAccessibility(android.view.View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-        card.addView(artwork, dp(112), dp(112));
+        android.graphics.Bitmap product = null;
+        if ("Xiaomi Buds 3".equals(model)) {
+            try (java.io.InputStream stream = context.getAssets().open("buds3.png")) {
+                product = android.graphics.BitmapFactory.decodeStream(stream);
+            } catch (java.io.IOException missing) {
+                // Public builds use the built-in illustration.
+            }
+        }
+        if (product != null) {
+            android.widget.ImageView photo = new android.widget.ImageView(context);
+            photo.setImageBitmap(product);
+            photo.setScaleType(android.widget.ImageView.ScaleType.FIT_CENTER);
+            photo.setImportantForAccessibility(android.view.View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+            card.addView(photo, -1, dp(168));
+        } else {
+            card.addView(artwork, dp(112), dp(112));
+        }
         TextView title = label(model, 22, context.getColor(dark ? android.R.color.system_neutral1_50 : android.R.color.system_neutral1_900));
         title.setPadding(0, dp(12), 0, dp(4));
         title.setGravity(Gravity.CENTER);
