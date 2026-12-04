@@ -11,6 +11,7 @@ import xearbudsd.rcsp.*;
 public class Monitor extends Service {
     private BluetoothLeScanner scanner;
     private NotificationManager notices;
+    private EarbudPopup popup;
     private final Map<String, Seen> nearby = new HashMap<>();
     private static final long MERGE_MS = 5000, QUIET_MS = 60000;
     private static class Seen { long beacon, identity, lastSeen; boolean announced; Model model; }
@@ -20,6 +21,7 @@ public class Monitor extends Service {
     }
     @Override public void onCreate() {
         super.onCreate();
+        popup = new EarbudPopup(this);
         notices = getSystemService(NotificationManager.class);
         notices.createNotificationChannel(new NotificationChannel("monitor", "Listener", NotificationManager.IMPORTANCE_LOW));
         notices.createNotificationChannel(new NotificationChannel("buds", "Nearby earbuds", NotificationManager.IMPORTANCE_HIGH));
@@ -44,7 +46,8 @@ public class Monitor extends Service {
                 if (beacon) seen.beacon = now;
                 if (model != null) { seen.model = model; seen.identity = now; }
                 if (!seen.announced && seen.model != null && seen.beacon > 0 && Math.abs(seen.beacon-seen.identity) <= MERGE_MS) {
-                    notices.notify(device.getAddress(), 2, note("buds", seen.model.name, "Nearby · paired earbuds"));
+                    if (!popup.show(seen.model.name))
+                        notices.notify(device.getAddress(), 2, note("buds", seen.model.name, "Nearby · paired earbuds"));
                     seen.announced = true;
                 }
             } catch (SecurityException denied) { stopSelf(); }
@@ -65,6 +68,7 @@ public class Monitor extends Service {
         return START_NOT_STICKY;
     }
     @Override public void onDestroy() {
+        popup.dismiss();
         if (scanner != null) try { scanner.stopScan(callback); } catch (SecurityException | IllegalStateException ignored) { }
         super.onDestroy();
     }

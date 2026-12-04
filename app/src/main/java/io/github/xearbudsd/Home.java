@@ -23,6 +23,11 @@ public class Home extends Activity {
         stop.setText("Stop listening");
         layout.addView(start);
         layout.addView(stop);
+        Button overlay = new Button(this);
+        overlay.setText("Popup permission");
+        overlay.setOnClickListener(v -> startActivity(new Intent(android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                android.net.Uri.parse("package:" + getPackageName()))));
+        layout.addView(overlay);
         setContentView(layout);
         start.setOnClickListener(v -> startMonitor());
         stop.setOnClickListener(v -> { stopService(new Intent(this, Monitor.class)); status.setText("Stopped"); });
