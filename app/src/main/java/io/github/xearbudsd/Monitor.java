@@ -9,6 +9,7 @@ import java.util.*;
 import xearbudsd.rcsp.*;
 
 public class Monitor extends Service {
+    private static final String TAG = "xearbudsd";
     private BluetoothLeScanner scanner;
     private NotificationManager notices;
     private EarbudPopup popup;
@@ -27,7 +28,10 @@ public class Monitor extends Service {
         notices.createNotificationChannel(new NotificationChannel("buds", "Nearby earbuds", NotificationManager.IMPORTANCE_HIGH));
     }
     private final ScanCallback callback = new ScanCallback() {
-        @Override public void onScanFailed(int code) { stopSelf(); }
+        @Override public void onScanFailed(int code) {
+            android.util.Log.w(TAG, "BLE scan failed: " + code);
+            stopSelf();
+        }
         @Override public void onScanResult(int type, ScanResult result) {
             ScanRecord record = result.getScanRecord();
             if (record == null) return;
@@ -46,7 +50,9 @@ public class Monitor extends Service {
                 if (beacon) seen.beacon = now;
                 if (model != null) { seen.model = model; seen.identity = now; }
                 if (!seen.announced && seen.model != null && seen.beacon > 0 && Math.abs(seen.beacon-seen.identity) <= MERGE_MS) {
-                    if (!popup.show(seen.model.name))
+                    boolean shown = popup.show(seen.model.name);
+                    android.util.Log.i(TAG, "Matched " + seen.model.name + "; popup shown=" + shown);
+                    if (!shown)
                         notices.notify(device.getAddress(), 2, note("buds", seen.model.name, "Nearby · paired earbuds"));
                     seen.announced = true;
                 }

@@ -11,6 +11,7 @@ import java.util.ArrayList;
 
 public class Home extends Activity {
     private TextView status;
+    private EarbudPopup preview;
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
         LinearLayout layout = new LinearLayout(this);
@@ -28,9 +29,20 @@ public class Home extends Activity {
         overlay.setOnClickListener(v -> startActivity(new Intent(android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
                 android.net.Uri.parse("package:" + getPackageName()))));
         layout.addView(overlay);
+        Button previewButton = new Button(this);
+        previewButton.setText("Preview popup");
+        previewButton.setOnClickListener(v -> {
+            if (preview == null) preview = new EarbudPopup(this);
+            if (!preview.show("Xiaomi Buds 3")) status.setText("Allow display over other apps to preview the popup.");
+        });
+        layout.addView(previewButton);
         setContentView(layout);
         start.setOnClickListener(v -> startMonitor());
         stop.setOnClickListener(v -> { stopService(new Intent(this, Monitor.class)); status.setText("Stopped"); });
+    }
+    @Override protected void onDestroy() {
+        if (preview != null) preview.dismiss();
+        super.onDestroy();
     }
     private void startMonitor() {
         ArrayList<String> missing = new ArrayList<>();
