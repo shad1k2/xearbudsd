@@ -39,12 +39,35 @@ public class Monitor extends Service {
         notices.createNotificationChannel(new NotificationChannel("monitor", "Listener", NotificationManager.IMPORTANCE_LOW));
         notices.createNotificationChannel(new NotificationChannel("buds", "Nearby earbuds", NotificationManager.IMPORTANCE_HIGH));
         IntentFilter filter = new IntentFilter(BluetoothDevice.ACTION_BOND_STATE_CHANGED);
+        filter.addAction(BluetoothA2dp.ACTION_CONNECTION_STATE_CHANGED);
         if (Build.VERSION.SDK_INT >= 33) registerReceiver(bondEvents, filter, Context.RECEIVER_EXPORTED);
         else registerReceiver(bondEvents, filter);
     }
     private final BroadcastReceiver bondEvents = new BroadcastReceiver() {
         @Override public void onReceive(Context context, Intent intent) {
             BluetoothDevice device = intent.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE);
+            if (BluetoothA2dp.ACTION_CONNECTION_STATE_CHANGED.equals(intent.getAction())) {
+                if (device != null && intent.getIntExtra(BluetoothProfile.EXTRA_STATE, -1) == BluetoothProfile.STATE_CONNECTED) {
+                    int pid = getPreferences().getInt(device.getAddress(), -1);
+                    Model model = ModelRegistry.find(0x2717, pid);
+                    if (model != null) {
+                        if (getSystemService(KeyguardManager.class).isKeyguardLocked()) return;
+                        long now = SystemClock.elapsedRealtime();
+                        nearby.values().removeIf(entry -> now - entry.lastSeen > QUIET_MS);
+                        Seen seen = nearby.computeIfAbsent(device.getAddress(), key -> new Seen());
+                        seen.lastSeen = now;
+                        if (!seen.announced) {
+                            seen.announced = true;
+                            boolean shown = popup.show(model.name, true, null);
+                            if (!shown) notices.notify(device.getAddress(), 2, note("buds", model.name, "Bluetooth audio connected"));
+                            android.util.Log.i(TAG, "A2DP connected; popup attached=" + shown);
+                        }
+                    }
+                } else if (device != null && intent.getIntExtra(BluetoothProfile.EXTRA_STATE, -1) == BluetoothProfile.STATE_DISCONNECTED) {
+                    nearby.remove(device.getAddress());
+                }
+                return;
+            }
             if (device == null || !device.equals(pendingPair)) return;
             int state;
             try {
@@ -87,10 +110,13 @@ public class Monitor extends Service {
                 seen.lastSeen = now;
                 if (beacon) seen.beacon = now;
                 if (model != null) { seen.model = model; seen.identity = now; }
-                if (!seen.announced && seen.model != null && seen.beacon > 0 && Math.abs(seen.beacon-seen.identity) <= MERGE_MS) {
+                if (seen.model != null && seen.beacon > 0 && Math.abs(seen.beacon-seen.identity) <= MERGE_MS) {
                     int bondState = device.getBondState();
                     boolean bonded = bondState == BluetoothDevice.BOND_BONDED;
                     Model matched = seen.model;
+                    if (bonded && getPreferences().getInt(device.getAddress(), -1) != matched.productId)
+                        getPreferences().edit().putInt(device.getAddress(), matched.productId).apply();
+                    if (seen.announced || getSystemService(KeyguardManager.class).isKeyguardLocked()) return;
                     Runnable pair = bondState == BluetoothDevice.BOND_NONE ? () -> requestPairing(device, matched) : null;
                     boolean shown = popup.show(seen.model.name, bonded, pair);
                     android.util.Log.i(TAG, "Matched " + seen.model.name + "; bonded=" + bonded + "; popup shown=" + shown);
@@ -101,6 +127,9 @@ public class Monitor extends Service {
             } catch (SecurityException denied) { stopSelf(); }
         }
     };
+    private android.content.SharedPreferences getPreferences() {
+        return getSharedPreferences("known_buds", MODE_PRIVATE);
+    }
     private void requestPairing(BluetoothDevice device, Model model) {
         try {
             if (pendingPair != null && pendingPair.getBondState() == BluetoothDevice.BOND_BONDING) return;
