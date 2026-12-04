@@ -14,10 +14,17 @@ LSPosed. No Google services required, no HyperOS required.
 
 With JDK 17, Android SDK platform 35, build-tools 35.0.0 and `zip` installed, set
 `ANDROID_HOME` and run `app/build.sh`. Install `app/build/xearbudsd-debug.apk` and tap
-**Start listening**. Android 12+ and a previously bonded pair are required. The service
-merges the ownership beacon and model record by address, and posts a high-importance
-notification on presence. Banner presentation depends on Android notification settings.
-The preview does not open a control connection or infer lid state from presence.
+**Start listening** on Android 12+. Grant display-over-other-apps permission for the
+discovery half-sheet, or use the notification fallback. The service merges the Xiaomi
+BLE beacon and model record by address. It can show the half-sheet before pairing;
+**Pair** then starts Android Bluetooth bonding. Once pairing initiated from this card
+completes, the service makes one bounded RCSP battery query for Buds 3 over RFCOMM
+and displays any returned levels. The query has not yet been verified on hardware.
+
+This is the offline, single-phone discovery and pairing flow modeled on
+[Fast Pair](https://developers.google.com/nearby/fast-pair/specifications/introduction).
+Opening the case is not yet a distinct trigger. Account sync, cross-device pairing,
+audio switching, find-my-earbuds and controls are not implemented.
 
 ## Why this exists
 
