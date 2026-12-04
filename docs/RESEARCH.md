@@ -1,4 +1,4 @@
-> Co-created with Qwen 3.8
+Co-created with Qwen 3.8
 
 # Research dossier — Xiaomi's private earbud protocol vs Google Fast Pair
 

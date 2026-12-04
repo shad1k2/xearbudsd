@@ -1,4 +1,4 @@
-> Co-created with Qwen 3.8
+Co-created with Qwen 3.8
 
 # Capture 2026-12-03 (2) — model identity, transport, capability table
 
@@ -241,7 +241,7 @@ presence and a software scan for the payload, exactly the LibreBuds `beacon/` sp
 
 > **Answered since.** Items 1, 2 and 5 below are resolved by
 > [2026-12-03-rcsp-framing.md](2026-12-03-rcsp-framing.md), written the same day by decompiling the app
-> instead of capturing it: the framing is RCSP (`FE DC B8 | flags | opCode | paramLen BE | payload | 11`),
+> instead of capturing it: the framing is RCSP (`FE DC B8 | flags | opCode | paramLen BE | payload | EF`),
 > the dial order is `0xFD2D` → `…008584d01810` → plain SPP, and `func_id` maps to `CommonConfig` types on
 > the `0xF2`–`0xF4` settings plane. Items 3 and 4 remain open — they need radio observation, not code.
 

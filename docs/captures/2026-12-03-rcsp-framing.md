@@ -1,4 +1,4 @@
-> Co-created with Qwen 3.8
+Co-created with Qwen 3.8
 
 # Capture 2026-12-03 (3) — RCSP: the wire format is fully recovered
 
@@ -28,11 +28,11 @@ offset  len  field                notes
 4        1   opCode               see §2
 5        2   paramLen             big-endian uint16, length of the payload only
 7        N   payload              N = paramLen
-7+N      1   terminator           11
+7+N      1   terminator           EF
 ```
 
 Total frame length = `paramLen + 8`. There is **no CRC and no checksum** — the terminator is a bare
-`0x11`, and the deframer resynchronises by scanning for the magic. All multi-byte integers in the payload
+`0xEF`, and the deframer resynchronises by scanning for the magic. All multi-byte integers in the payload
 are big-endian (`int2byte2`, `intToBigBytes`, `bytesToInt` are all MSB-first; the one little-endian helper,
 `intToBytes`, is not used on this path).
 
@@ -47,6 +47,12 @@ Payload internals, by direction:
 is no transaction ID field. `status == 0` means success (`STATUS_SUCCESS`), and the full status table is in
 §4.
 
+**Flag byte, checked against the encoder.** `f7/f.java` builds it as
+`(type == 1 ? 0x80 : 0) | (hasResponse == 1 ? 0x40 : 0) | targetApp`, and for every
+`CommandWithParamAndResponse` it sets `hasResponse = 1` (line 2113). So `GET_TARGET_INFO` leaves the host
+with `flags = 0xC4`, not `0x84`: command + reply expected + role 4. A frame without the reply bit is only
+valid for fire-and-forget packets. This matters for the smoke test byte string.
+
 ### Streaming / deframing
 
 `z(ByteBuffer, byte[])` is the framer. Behaviour worth copying exactly:
@@ -54,7 +60,7 @@ is no transaction ID field. `status == 0` means success (`STATUS_SUCCESS`), and 
 * a 4096-byte carry buffer holds a partial frame between reads;
 * search for `FE DC B8`, then read `paramLen` at `magic+5`;
 * if `magic+5+paramLen` exceeds the buffer → keep the bytes from the magic onward, wait for more;
-* if the byte at `magic+7+paramLen` is not `0x11` → advance **one byte** and rescan (not to the next
+* if the byte at `magic+7+paramLen` is not `0xEF` → advance **one byte** and rescan (not to the next
   magic — a false `FE DC B8` inside a payload is handled by walking);
 * frames are concatenated freely inside one RFCOMM read, and one frame may span several reads;
 * the receive thread reads into `byte[4096]` and sleeps 30 ms when `read()` returns ≤ 0.
@@ -84,13 +90,14 @@ From `com.xiaomi.aivsbluetoothsdk.constant.Command` (48 constants, values verbat
 | `0x0E` | `CMD_REPORT_DEVICE_STATUS` | **device-initiated push**: battery, ANC, wear, media |
 | `0x0F` | `CMD_NOTIFY_DEVICE_UNBOUND` | |
 | `0x10` | `CMD_NOTIFY_A2F_STATUS` | |
-| `0x22` | `CMD_FIND_DEVICE_CMD` | find-my-earbuds |
-| `0x30`–`0x33` | `CMD_ASR_REQUEST/RESULT`, `CMD_NLP_REQUEST/RESULT` | voice pipeline |
-| `0x32`–`0x33` | `CMD_TTS_REQUEST/RESULT` | |
+| `0x42` | `CMD_FIND_DEVICE_CMD` | find-my-earbuds |
+| `0x30`, `0x31` | `CMD_ASR_REQUEST`, `CMD_ASR_RESULT` | voice recognition |
+| `0x32`, `0x33` | `CMD_TTS_REQUEST`, `CMD_TTS_RESULT` | text-to-speech |
+| `0x34`, `0x35` | `CMD_NLP_REQUEST`, `CMD_NLP_RESULT` | natural-language processing |
 | `0x50`, `0x51` | `CMD_AUTH_CHECK`, `CMD_AUTH_SEND_CALC_RESULT` | §5 |
 | `0xD0`–`0xD3` | `CMD_START/STOP/CANCEL_SPEECH`, `CMD_LONG_HOLD_SPEECH` | |
 | `0xC1`–`0xC4` | log-upload enter/process/exit/role-switch | |
-| `0xE1`–`0xE7` | OTA: file-offset, inquire, enter/exit update, send block, status, uboot, refresh | |
+| `0xE1`–`0xE7` | OTA: file-offset, inquire, enter/exit update, send block, refresh-status, uboot | |
 | `0xE8` | `CMD_LAUNCH_BULK_DATA_TRANSMISSION` | |
 | `0xF0` | `CMD_VENDOR_JIELI_S18` | third-party escape hatch |
 | `0xF1` | `CMD_VENDOR_EXTEND` | **the vendor namespace carrier**, §3 |
@@ -130,7 +137,11 @@ Everything structured rides the same 8-bit-length TLV:
 [len:1][type:1][value: len-1]      // len counts the type byte; record is 1+len bytes
 ```
 
-`parseTargetInfo` and `parseDeviceStatus` are byte-identical loops over that shape.
+Both `parseTargetInfo` and `parseDeviceStatus` walk records of that shape with the same offset
+arithmetic, but they differ on unknown types: `parseTargetInfo` logs and continues, while
+`parseDeviceStatus` returns and abandons the rest of the buffer. The reference decoder
+(`tools/rcsp-ref/`) continues in both cases and records the unknown type — a forward-compatible
+firmware must not be able to hide battery behind a new attribute.
 
 ### `GetTargetInfo` attributes (`ATTR_*`, response of `0x02`)
 
@@ -306,10 +317,15 @@ unit-tested against this table today:
 
 * scanner: offload filter on `0x038F`, software merge of the scan response, registry keyed on `(vid, pid)`;
 * link: dial `0xFD2D` → `…008584d01810` → `…00805f9b34fb`, plus GATT `AF00/AF05/AF06` on the same framer;
-* codec: `FE DC B8 | flags | opCode | paramLen BE | payload | 11`, TLV walker that skips unknown types;
+* codec: `FE DC B8 | flags | opCode | paramLen BE | payload | EF`, TLV walker that skips unknown types;
 * first feature: connect → `0x02` mask `-1` → attr 2 + attr 7 → L/R/case battery; then subscribe to
   `0x0E` for pushes;
 * second feature: `0xF3`/`0xF2` with config type 11 → ANC, type 83 → gestures.
 
-Verification order: a single `0x02`/mask `-1` frame is the smallest possible experiment — 8 + 4 = 12 bytes
-out, and either a `status 0` response with TLVs comes back or the auth question (§5) answers itself.
+Verification order: a single `0x02`/mask `-1` frame is the smallest possible experiment —
+`FE DC B8 C4 02 00 05 01 FF FF FF FF EF`, **13 bytes** out (8 header + 1 sequence byte + 4 mask).
+Either a `status 0` response with TLVs comes back or the auth question (§5) answers itself.
+
+A runnable version of exactly that byte string, plus the deframer and both TLV walkers, is in
+[`tools/rcsp-ref/`](../../tools/rcsp-ref/). Its self test asserts the frame byte for byte, so the
+package on the wire cannot drift from this table without turning red.

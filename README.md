@@ -1,4 +1,4 @@
-> Co-created with Qwen 3.8
+Co-created with Qwen 3.8
 
 # xearbudsd — Xiaomi Earbuds Daemon
 
@@ -9,6 +9,15 @@ Target setup: Xiaomi Buds 3 + any AOSP-derived ROM with root via **SukiSU** (Ker
 LSPosed. No Google services required, no HyperOS required.
 
 ---
+
+## Run the Android preview
+
+With JDK 17, Android SDK platform 35, build-tools 35.0.0 and `zip` installed, set
+`ANDROID_HOME` and run `app/build.sh`. Install `app/build/xearbudsd-debug.apk` and tap
+**Start listening**. Android 12+ and a previously bonded pair are required. The service
+merges the ownership beacon and model record by address, and posts a high-importance
+notification on presence. Banner presentation depends on Android notification settings.
+The preview does not open a control connection or infer lid state from presence.
 
 ## Why this exists
 
@@ -38,7 +47,7 @@ Being blunt about the state of the art, because it defines the work:
   [docs/captures/2026-12-03-rcsp-framing.md](docs/captures/2026-12-03-rcsp-framing.md).
 * **The control protocol is recovered end to end.** It is called **RCSP**
   (`com.xiaomi.aivsbluetoothsdk.protocol.rcsp`, 152 classes) and its framing is
-  `FE DC B8 | flags | opCode | paramLen(BE16) | payload | 11` — no CRC, resynchronisation by scanning for
+  `FE DC B8 | flags | opCode | paramLen(BE16) | payload | EF` — no CRC, resynchronisation by scanning for
   the magic, one 4096-byte carry buffer, and the same framer on RFCOMM and GATT. Battery is a two-byte
   round trip (`0x02 GET_TARGET_INFO`, mask `-1`, attribute 7); the device pushes ANC/wear/battery changes
   unprompted on `0x0E REPORT_DEVICE_STATUS`; settings ride `0xF2`–`0xF4` as `CommonConfig` TLVs, where ANC
@@ -165,23 +174,24 @@ up front, expensive to rediscover:
    daemon that crashes the BT stack is worse than no daemon.
 8. **Rate limits are real.** Fast Pair providers lock out after 10 failed key-based pairing attempts for
    5 minutes. Assume the private protocol has similar counters and never brute-force on a timer.
-9. **RCSP has no checksum, so validate lengths, not integrity.** A frame is `FE DC B8 … 11` with a
+9. **RCSP has no checksum, so validate lengths, not integrity.** A frame is `FE DC B8 … EF` with a
    big-endian `paramLen` and nothing else protecting it. Check the magic, the declared length and the
    terminator; on a bad terminator advance **one byte** and rescan — that is what the official app does,
    and it is what makes a false magic inside a payload survivable. Keep a carry buffer across reads: one
    RFCOMM read can hold several frames, and one frame can straddle two reads.
-10. **Skip unknown TLV types; never stop on them.** Both `GetTargetInfo` and `ReportDeviceStatus` walkers in
-   the official app abort the whole parse on an unrecognised type, which is a bug we must not inherit: a
-   firmware that adds one attribute would silently break battery reporting. Walk the record using its
-   length byte and drop what we do not understand.
+10. **Skip unknown TLV types; never stop on them.** The official `ReportDeviceStatus` walker returns
+    on an unrecognised type, and `GetTargetInfo` logs and carries on — asymmetric behaviour, neither
+    of which we should inherit. A firmware that adds one attribute would silently break battery
+    reporting. Walk the record using its length byte, keep what we understand, record what we do not.
+    The reference codec (`tools/rcsp-ref/`) does this and the self test covers it.
 
 ## Roadmap
 
 | step | deliverable | effort |
 |---|---|---|
 | 0 | Repo skeleton: daemon service, scan for `0x038F`, registry keyed on `(vid, pid)`, logs | 1–2 d |
-| 1 | **Smoke test, one frame.** Send `0x02 GET_TARGET_INFO` with mask `-1` over SPP `0xFD2D`, dump the raw TLVs. 12 bytes out. It proves the framing, resolves the auth question (§5 of the RCSP capture), and yields firmware version + `(vid, pid)` + battery count in one shot | 1 d |
-| 2 | Codec: the framer/deframer (carry buffer, one-byte resync, no CRC) + `GetTargetInfo`/`ReportDeviceStatus` TLV walkers that **skip** unknown types → L/R/case battery, then the `0x0E` push stream | 2–3 d |
+| 1 | **Smoke test, one frame.** Send `0x02 GET_TARGET_INFO` with mask `-1` over SPP `0xFD2D`, dump the raw TLVs. **13 bytes out** (`FE DC B8 C4 02 00 05 01 FF FF FF FF EF` — `C4` is command + reply-expected + targetApp 4). It proves the framing, resolves the auth question (§5 of the RCSP capture), and yields firmware version + `(vid, pid)` + battery count in one shot | 1 d |
+| 2 | Codec: the framer/deframer (carry buffer, one-byte resync, no CRC) + `GetTargetInfo`/`ReportDeviceStatus` TLV walkers that **skip** unknown types → L/R/case battery, then the `0x0E` push stream. **Reference implementation already landed:** [`tools/rcsp-ref/`](tools/rcsp-ref/) — 61 self-test assertions, zero dependencies | 2–3 d |
 | 3 | T0 popup: case-open card / island, notification, widget, QS tile | 3–5 d |
 | 4 | Settings plane: `0xF3`/`0xF2` `CommonConfig` — ANC type 11, gestures type 83, wear detection, EQ 55 — gated by the per-model `func_list` from the cloud table | 1–2 w |
 | 5 | Link robustness: the three-UUID dial order, GATT `AF00`/`AF05`/`AF06` as co-equal transport, multipoint, reconnect, Doze/vendor-optimisation survival | 1 w |
@@ -210,7 +220,8 @@ xearbudsd/
 │       ├── 2026-12-03-xiaomi-buds3-adv.md      ← advertisement + scan response, parsed AD structures
 │       ├── 2026-12-03-identity-transport.md    ← (vid, pid) identity, ownership beacon, RFCOMM, 26-model index
 │       └── 2026-12-03-rcsp-framing.md          ← THE PROTOCOL: frame layout, opcodes, TLVs, config IDs
-└── (daemon sources land here as the project grows)
+└── tools/
+    └── rcsp-ref/        ← dependency-free Java 8 codec: framer, deframer, TLV walkers, registry, self test
 ```
 
 Raw dumps (HCI snoop logs, APK copies, app databases, screenshots) are deliberately **not** committed —

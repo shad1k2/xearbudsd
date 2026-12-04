@@ -1,4 +1,4 @@
-> Co-created with Qwen 3.8
+Co-created with Qwen 3.8
 
 # Capture 2026-12-03 — Xiaomi Buds 3, LE advertisement + scan response
 

@@ -37,3 +37,5 @@ ghtoken
 Thumbs.db
 *.swp
 *~
+
+/tools/rcsp-ref/out/
