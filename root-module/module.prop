@@ -1,0 +1,6 @@
+id=xearbudsd
+name=Xiaomi Earbuds Daemon
+version=0.1
+versionCode=1
+author=xearbudsd
+description=Boot-time supervisor for the Xiaomi earbuds Bluetooth listener.
