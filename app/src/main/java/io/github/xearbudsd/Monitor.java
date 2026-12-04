@@ -110,7 +110,11 @@ public class Monitor extends Service {
                 seen.lastSeen = now;
                 if (beacon) seen.beacon = now;
                 if (model != null) { seen.model = model; seen.identity = now; }
-                if (seen.model != null && seen.beacon > 0 && Math.abs(seen.beacon-seen.identity) <= MERGE_MS) {
+                boolean merged = seen.beacon > 0 && Math.abs(seen.beacon - seen.identity) <= MERGE_MS;
+                // The Buds 3 scan response can arrive without its ownership beacon.
+                boolean buds3Response = model != null && model.matches(0x2717, 0x502B)
+                        && id.length == 10 && result.isConnectable();
+                if (seen.model != null && (merged || buds3Response)) {
                     int bondState = device.getBondState();
                     boolean bonded = bondState == BluetoothDevice.BOND_BONDED;
                     Model matched = seen.model;
@@ -119,7 +123,8 @@ public class Monitor extends Service {
                     if (seen.announced || getSystemService(KeyguardManager.class).isKeyguardLocked()) return;
                     Runnable pair = bondState == BluetoothDevice.BOND_NONE ? () -> requestPairing(device, matched) : null;
                     boolean shown = popup.show(seen.model.name, bonded, pair);
-                    android.util.Log.i(TAG, "Matched " + seen.model.name + "; bonded=" + bonded + "; popup shown=" + shown);
+                    android.util.Log.i(TAG, "Matched " + seen.model.name + "; beacon merged=" + merged
+                            + "; bonded=" + bonded + "; popup attached=" + shown);
                     if (!shown)
                         notices.notify(device.getAddress(), 2, note("buds", seen.model.name, "Earbuds detected nearby"));
                     seen.announced = true;
