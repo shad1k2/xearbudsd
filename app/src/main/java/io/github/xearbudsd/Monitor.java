@@ -4,6 +4,12 @@ import android.app.*;
 import android.bluetooth.*;
 import android.bluetooth.le.*;
 import android.content.Intent;
+import android.content.BroadcastReceiver;
+import android.content.Context;
+import android.content.IntentFilter;
+import java.io.IOException;
+import java.util.concurrent.ScheduledThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
 import android.os.*;
 import java.util.*;
 import xearbudsd.rcsp.*;
@@ -13,6 +19,12 @@ public class Monitor extends Service {
     private BluetoothLeScanner scanner;
     private NotificationManager notices;
     private EarbudPopup popup;
+    private final ScheduledThreadPoolExecutor batteryWorker = new ScheduledThreadPoolExecutor(1);
+    private final Handler main = new Handler(Looper.getMainLooper());
+    private BluetoothDevice pendingPair;
+    private Model pendingModel;
+    private BluetoothSocket batterySocket;
+    private boolean destroyed;
     private final Map<String, Seen> nearby = new HashMap<>();
     private static final long MERGE_MS = 5000, QUIET_MS = 60000;
     private static class Seen { long beacon, identity, lastSeen; boolean announced; Model model; }
@@ -26,7 +38,34 @@ public class Monitor extends Service {
         notices = getSystemService(NotificationManager.class);
         notices.createNotificationChannel(new NotificationChannel("monitor", "Listener", NotificationManager.IMPORTANCE_LOW));
         notices.createNotificationChannel(new NotificationChannel("buds", "Nearby earbuds", NotificationManager.IMPORTANCE_HIGH));
+        IntentFilter filter = new IntentFilter(BluetoothDevice.ACTION_BOND_STATE_CHANGED);
+        if (Build.VERSION.SDK_INT >= 33) registerReceiver(bondEvents, filter, Context.RECEIVER_EXPORTED);
+        else registerReceiver(bondEvents, filter);
     }
+    private final BroadcastReceiver bondEvents = new BroadcastReceiver() {
+        @Override public void onReceive(Context context, Intent intent) {
+            BluetoothDevice device = intent.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE);
+            if (device == null || !device.equals(pendingPair)) return;
+            int state;
+            try {
+                state = device.getBondState();
+            } catch (SecurityException denied) {
+                pendingPair = null;
+                pendingModel = null;
+                return;
+            }
+            if (state == BluetoothDevice.BOND_BONDED) {
+                Model model = pendingModel;
+                pendingPair = null;
+                pendingModel = null;
+                notices.notify(device.getAddress(), 2, note("buds", model.name, "Bluetooth pairing complete"));
+                if (model.matches(0x2717, 0x502B)) probeBattery(device);
+            } else if (state == BluetoothDevice.BOND_NONE) {
+                pendingPair = null;
+                pendingModel = null;
+            }
+        }
+    };
     private final ScanCallback callback = new ScanCallback() {
         @Override public void onScanFailed(int code) {
             android.util.Log.w(TAG, "BLE scan failed: " + code);
@@ -51,7 +90,8 @@ public class Monitor extends Service {
                 if (!seen.announced && seen.model != null && seen.beacon > 0 && Math.abs(seen.beacon-seen.identity) <= MERGE_MS) {
                     int bondState = device.getBondState();
                     boolean bonded = bondState == BluetoothDevice.BOND_BONDED;
-                    Runnable pair = bondState == BluetoothDevice.BOND_NONE ? () -> requestPairing(device) : null;
+                    Model matched = seen.model;
+                    Runnable pair = bondState == BluetoothDevice.BOND_NONE ? () -> requestPairing(device, matched) : null;
                     boolean shown = popup.show(seen.model.name, bonded, pair);
                     android.util.Log.i(TAG, "Matched " + seen.model.name + "; bonded=" + bonded + "; popup shown=" + shown);
                     if (!shown)
@@ -61,13 +101,72 @@ public class Monitor extends Service {
             } catch (SecurityException denied) { stopSelf(); }
         }
     };
-    private void requestPairing(BluetoothDevice device) {
+    private void requestPairing(BluetoothDevice device, Model model) {
         try {
-            if (device.getBondState() != BluetoothDevice.BOND_NONE || device.createBond()) return;
+            if (pendingPair != null && pendingPair.getBondState() == BluetoothDevice.BOND_BONDING) return;
+            if (device.getBondState() != BluetoothDevice.BOND_NONE) return;
+            if (device.createBond()) {
+                pendingModel = model;
+                pendingPair = device;
+                return;
+            }
         } catch (SecurityException denied) {
             android.util.Log.w(TAG, "Bluetooth permission unavailable for pairing", denied);
         }
         android.widget.Toast.makeText(this, "Could not start Bluetooth pairing", android.widget.Toast.LENGTH_SHORT).show();
+    }
+    private void probeBattery(BluetoothDevice device) {
+        closeSocket(batterySocket);
+        try {
+            BluetoothSocket socket = device.createRfcommSocketToServiceRecord(
+                    UUID.fromString("0000fd2d-0000-1000-8000-00805f9b34fb"));
+            batterySocket = socket;
+            Runnable timeout = () -> closeSocket(socket);
+            main.postDelayed(timeout, 8000);
+            batteryWorker.schedule(() -> {
+                try (BluetoothSocket link = socket) {
+                    link.connect();
+                    link.getOutputStream().write(Frame.getTargetInfo(Rcsp.TARGET_APP_EARPHONE, 1).encode());
+                    Deframer decoder = new Deframer();
+                    byte[] buffer = new byte[512];
+                    java.io.InputStream input = link.getInputStream();
+                    for (int count; (count = input.read(buffer)) != -1;) {
+                        List<Frame> frames = new ArrayList<>();
+                        decoder.feed(buffer, 0, count, frames);
+                        for (Frame frame : frames) {
+                            if (frame.isCommand() || frame.opCode != Rcsp.CMD_GET_TARGET_INFO || frame.sn != 1) continue;
+                            if (frame.isSuccess()) showBattery(device, TargetInfo.parse(frame.data));
+                            else android.util.Log.i(TAG, "RCSP target info returned status " + frame.status);
+                            return;
+                        }
+                    }
+                } catch (IOException | SecurityException unavailable) {
+                    android.util.Log.i(TAG, "RCSP battery query unavailable", unavailable);
+                } finally {
+                    main.removeCallbacks(timeout);
+                }
+            }, 1, TimeUnit.SECONDS);
+        } catch (IOException | SecurityException unavailable) {
+            android.util.Log.i(TAG, "Could not open RCSP socket", unavailable);
+        }
+    }
+
+    private void showBattery(BluetoothDevice device, TargetInfo info) {
+        if (info.hasIdentity() && !ModelRegistry.buds3().matches(info.vendorId, info.productId)) return;
+        String[] parts = {"Left", "Right", "Case"};
+        StringJoiner text = new StringJoiner(" · ");
+        for (int i = 0; i < Math.min(parts.length, info.batteryLevels.length); i++) {
+            int level = info.batteryLevels[i];
+            if (level <= 100) text.add(parts[i] + " " + level + "%");
+        }
+        if (text.length() == 0) return;
+        main.post(() -> {
+            if (!destroyed) notices.notify(device.getAddress(), 2, note("buds", "Xiaomi Buds 3", text.toString()));
+        });
+    }
+
+    private static void closeSocket(BluetoothSocket socket) {
+        if (socket != null) try { socket.close(); } catch (IOException ignored) { }
     }
     @Override public int onStartCommand(Intent intent, int flags, int startId) {
         startForeground(1, note("monitor", "xearbudsd", "Listening for nearby earbuds"));
@@ -84,6 +183,10 @@ public class Monitor extends Service {
         return START_NOT_STICKY;
     }
     @Override public void onDestroy() {
+        destroyed = true;
+        unregisterReceiver(bondEvents);
+        closeSocket(batterySocket);
+        batteryWorker.shutdownNow();
         popup.dismiss();
         if (scanner != null) try { scanner.stopScan(callback); } catch (SecurityException | IllegalStateException ignored) { }
         super.onDestroy();
